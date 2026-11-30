@@ -1,31 +1,34 @@
-# R.A.T.S.
+![SEARATS – tools for Sea Power modding](./banner.jpg)
 
-*Ratte's Assorted Tactical Systems*: mods and tools for [Sea Power: Naval Combat in the Missile Age](https://store.steampowered.com/app/1286220/).
+**SEARATS** – we make the Keel mod loader, apps and tools for [Sea Power](https://store.steampowered.com/app/1286220/) players, modders and testers.
 
-## Loader
+[Feedback board](https://hub.sewerlabs.dev) · [Discord](https://discord.gg/CzuHd4f8Yf) · [YouTube](https://www.youtube.com/@SewerRatte)
 
-| Repo | What | Workshop |
+## For players
+
+| | What it does | Get it |
 |---|---|---|
-| [R.A.T.S. Keel](https://github.com/SEARATS/RatsSeaPowerKeel) | The mod loader: finds code mods, checks them against your game version, starts them | [3835527459](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459) |
-| [R.A.T.S. Rigging](https://github.com/struckl/SeaPowerRigging) | The library every R.A.T.S. mod shares: settings, hooks, map layers, Options tab | [3843688859](https://steamcommunity.com/sharedfiles/filedetails/?id=3843688859) |
+| [**Keel**](https://github.com/SEARATS/RatsSeaPowerKeel) | Mod loader: checks every mod against the running game build before it starts | [Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459) · [Docs](https://searats.github.io/RatsSeaPowerKeel/) |
+| [**Flotilla**](https://github.com/SEARATS/SeaPowerFlotilla) | Several Sea Power installs side by side, each with its own mods, settings and saves | [Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3836624723) |
 
-## Mods
+## For modders
 
-All need Keel and Rigging.
-
-| Repo | What | Workshop |
+| | What it does | Get it |
 |---|---|---|
-| [R.A.T.S. Radio](https://github.com/struckl/SeaPowerRadio) | Radio voices for your units | [3826433579](https://steamcommunity.com/sharedfiles/filedetails/?id=3826433579) |
-| [R.A.T.S. Cities and Borders](https://github.com/struckl/SeaPowerBorders) | Borders, cities and naval bases of the mission's date on the map | [3827360064](https://steamcommunity.com/sharedfiles/filedetails/?id=3827360064) |
-| [R.A.T.S. Topographic Map](https://github.com/struckl/SeaPowerTopo) | Land heights and sea depths on the tactical map | [3826122523](https://steamcommunity.com/sharedfiles/filedetails/?id=3826122523) |
-| [R.A.T.S. Pop-Out Windows](https://github.com/struckl/SeaPowerPopOut) | Game windows on a second monitor, snapping, remembered places | [3826396311](https://steamcommunity.com/sharedfiles/filedetails/?id=3826396311) |
-| [R.A.T.S. Sensor Views](https://github.com/struckl/SeaPowerSensorViews) | Which unit sees which contact with which sensor | [3833019654](https://steamcommunity.com/sharedfiles/filedetails/?id=3833019654) |
-| [R.A.T.S. Clean Screen](https://github.com/struckl/SeaPowerCleanScreen) | Hides the version label over every window | [3836386468](https://steamcommunity.com/sharedfiles/filedetails/?id=3836386468) |
+| [**Controls & Settings**](https://github.com/SEARATS/sp-controls) | Native UI controls and settings pages for Sea Power mods | [Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3839698527) |
+| [**Sea Power INI**](https://github.com/SEARATS/sp-ini) | INI language server: jump to sources, mesh and collider previews, entity viewer | [VS Code](https://marketplace.visualstudio.com/items?itemName=SEARATS.seapower-ini) · [Releases](https://github.com/SEARATS/sp-ini/releases) |
+| [**Sea Power CLI**](https://github.com/SEARATS/sp-cli) | Drive the game's menus and inspect units from the command line | [Repo](https://github.com/SEARATS/sp-cli) |
+| [**Sea Power internals**](https://github.com/SEARATS/sp-internals) | Named C# bindings for the game's managed types, built from your install | [Repo](https://github.com/SEARATS/sp-internals) |
 
-## Find them by topic
+## For testers
 
-- [Loader](https://github.com/topics/rats-loader) · [Library](https://github.com/topics/rats-library) · [Mods](https://github.com/topics/rats-mod)
+| | What it does | Get it |
+|---|---|---|
+| [**Test Rig**](https://github.com/SEARATS/SeaPowerTestRig) | The same Sea Power test setup on every tester PC: Windows Hyper-V VM, Linux Proton | [Repo](https://github.com/SEARATS/SeaPowerTestRig) |
 
-## Feedback
+## Join in
 
-- [hub.sewerlabs.dev](https://hub.sewerlabs.dev): bugs, ideas, questions
+- **Found a bug?** Post it on the [feedback board](https://hub.sewerlabs.dev): we read every post
+- **Want to test?** Set up the [Test Rig](https://github.com/SEARATS/SeaPowerTestRig) and say hi on [Discord](https://discord.gg/CzuHd4f8Yf)
+- **Want to code?** Pull requests are welcome on every repo here
+- **License:** source on GitHub, read and fork; no re-uploads, no reuse in other projects (`LICENSE` in each repo)
