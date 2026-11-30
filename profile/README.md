@@ -2,7 +2,7 @@
 
 **SEARATS** – we make the Keel mod loader, apps and tools for [Sea Power](https://store.steampowered.com/app/1286220/) players, modders and testers.
 
-[Feedback board](https://hub.sewerlabs.dev) · [Discord](https://discord.gg/CzuHd4f8Yf) · [YouTube](https://www.youtube.com/@SewerRatte)
+[Discord](https://discord.gg/CzuHd4f8Yf) · [Feedback board](https://hub.sewerlabs.dev) · [YouTube](https://www.youtube.com/@SewerRatte)
 
 ## For players
 
@@ -28,7 +28,7 @@
 
 ## Join in
 
-- **Found a bug?** Post it on the [feedback board](https://hub.sewerlabs.dev): we read every post
+- **Found a bug?** Join our [Discord](https://discord.gg/CzuHd4f8Yf) and open a thread in **#help**: one thread per problem, we read every one
 - **Want to test?** Set up the [Test Rig](https://github.com/SEARATS/SeaPowerTestRig) and say hi on [Discord](https://discord.gg/CzuHd4f8Yf)
 - **Want to code?** Pull requests are welcome on every repo here
 - **License:** source on GitHub, read and fork; no re-uploads, no reuse in other projects (`LICENSE` in each repo)
