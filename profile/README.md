@@ -2,7 +2,7 @@
 
 **SEARATS** – we make the Keel mod loader, apps and tools for [Sea Power](https://store.steampowered.com/app/1286220/) players, modders and testers.
 
-[Discord](https://discord.gg/CzuHd4f8Yf) · [Feedback board](https://hub.sewerlabs.dev) · [YouTube](https://www.youtube.com/@SewerRatte)
+[Roadmap](https://github.com/orgs/SEARATS/projects/2) · [Discord](https://discord.gg/CzuHd4f8Yf) · [Feedback board](https://hub.sewerlabs.dev) · [YouTube](https://www.youtube.com/@SewerRatte)
 
 ## For players
 
