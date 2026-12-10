@@ -19,6 +19,7 @@
 | [**Sea Power INI**](https://github.com/SEARATS/sp-ini) | INI language server: jump to sources, mesh and collider previews, entity viewer | [VS Code](https://marketplace.visualstudio.com/items?itemName=SEARATS.seapower-ini) · [Releases](https://github.com/SEARATS/sp-ini/releases) |
 | [**Sea Power CLI**](https://github.com/SEARATS/sp-cli) | Drive the game's menus and inspect units from the command line | [Repo](https://github.com/SEARATS/sp-cli) |
 | [**Sea Power internals**](https://github.com/SEARATS/sp-internals) | Named C# bindings for the game's managed types, built from your install | [Repo](https://github.com/SEARATS/sp-internals) |
+| [**Sounding**](https://github.com/SEARATS/Sounding) | Planned performance profiler for investigating frame hitches, mod timings, and memory growth | [Repo](https://github.com/SEARATS/Sounding) |
 
 ## For testers
 
