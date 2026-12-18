@@ -130,7 +130,7 @@ def main():
         "# SEARATS overview",
         "",
         f"Generated {datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC by "
-        "[overview.yml](.github/workflows/overview.yml). Do not edit by hand.",
+        "[overview.yml](https://github.com/SEARATS/.github/blob/main/.github/workflows/overview.yml). Do not edit by hand.",
         "",
         "## Repositories",
         "",

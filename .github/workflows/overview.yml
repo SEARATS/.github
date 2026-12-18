@@ -1,4 +1,4 @@
-# Rebuilds OVERVIEW.md: every public SEARATS repository, its CI, open pull requests, branch protection and submodule pins.
+# Rebuilds the overview page (branch overview-page): every public SEARATS repository, its CI, open pull requests, branch protection and submodule pins.
 name: Overview
 
 on:
@@ -28,14 +28,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python scripts/overview.py
-      - name: Commit when it changed
+      - name: Publish to the overview-page branch
+        # main is protected (changes only by pull request), so the page lives on its own branch:
+        # one commit, replaced on every run. The profile links it there.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # The time stamp changes on every run: commit only when something else changed too.
-          if git diff --quiet -I '^Generated ' -- OVERVIEW.md && git ls-files --error-unmatch OVERVIEW.md >/dev/null 2>&1; then
-            echo "No change."; exit 0
-          fi
+          mkdir page && cp OVERVIEW.md page/README.md && cd page
+          git init -q -b overview-page
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add OVERVIEW.md
-          git commit -m "Update the overview"
-          git push
+          git add README.md && git commit -q -m "Overview of $(date -u +%Y-%m-%d)"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" overview-page
