@@ -1,4 +1,4 @@
-![SEARATS – tools for Sea Power modding](./banner.jpg)
+![SEARATS – tools for Sea Power modding](https://raw.githubusercontent.com/SEARATS/sp-media/main/.github/profile/banner.jpg)
 
 **SEARATS** – we make the Keel mod loader, apps and tools for [Sea Power](https://store.steampowered.com/app/1286220/) players, modders and testers.
 
