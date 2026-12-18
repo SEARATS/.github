@@ -13,6 +13,9 @@ from datetime import datetime, timezone
 
 ORG = "SEARATS"
 API = "https://api.github.com"
+# Order of the repository table, most important first. Edit freely.
+ORDER = ["sp-rats-keel", "sp-ini", "sp-controls", "sp-cli", "sp-flotilla", "sp-internals", "sp-sounding",
+         "sp-testrig", "sp-method-history", "lodhash", "sp-media", ".github"]
 STALE = 10  # a pin this many commits behind its main is marked
 OFF_MAIN = "off-main"  # marker: the pin is not an ancestor of main
 TOKEN = os.environ.get("GITHUB_TOKEN", "")
@@ -93,14 +96,6 @@ def ci_state(repo, branch):
     return " ".join(badges) if badges else "–"
 
 
-def protected(repo, branch):
-    rules = get(f"/repos/{ORG}/{repo}/rules/branches/{branch}") or []
-    kinds = {r["type"] for r in rules}
-    if "pull_request" in kinds:
-        return "🔒 PR"
-    return "🔒" if kinds else "⚠️ none"
-
-
 def ago(stamp):
     days = (datetime.now(timezone.utc) - datetime.fromisoformat(stamp.replace("Z", "+00:00"))).days
     return "today" if days == 0 else f"{days} d"
@@ -109,6 +104,8 @@ def ago(stamp):
 def main():
     repos = [r for r in pages(f"/orgs/{ORG}/repos?type=public&sort=pushed")
              if not r["private"] and not r["archived"]]
+    # most important first; repositories not in the list follow, most recently pushed first
+    repos.sort(key=lambda r: ORDER.index(r["name"]) if r["name"] in ORDER else len(ORDER))
     rows, pins = [], []
     for r in repos:
         name, branch = r["name"], r["default_branch"]
@@ -118,8 +115,12 @@ def main():
         pr_cell = f"[{len(prs)}](https://github.com/{ORG}/{name}/pulls)" if prs else "0"
         if bot:
             pr_cell += f" ({bot} 🤖)"
-        rows.append(f"| [{name}](https://github.com/{ORG}/{name}) | {r['description'] or ''} | {ago(r['pushed_at'])} "
-                    f"| {ci_state(name, branch)} | {pr_cell} | {issues} | {protected(name, branch)} |")
+        head = get(f"/repos/{ORG}/{name}/commits/{branch}") or {}
+        push_cell = (f"[{ago(head['commit']['committer']['date'])}](https://github.com/{ORG}/{name}/commit/{head['sha']})"
+                     if head else ago(r["pushed_at"]))
+        issue_cell = f"[{issues}](https://github.com/{ORG}/{name}/issues)" if issues else "0"
+        rows.append(f"| [{name}](https://github.com/{ORG}/{name}) | {r['description'] or ''} | {push_cell} "
+                    f"| {ci_state(name, branch)} | {pr_cell} | {issue_cell} |")
         for path, slug, sha in submodules(name, branch):
             up = get(f"/repos/{slug}")
             behind = None
@@ -140,23 +141,20 @@ def main():
         "",
         "## Repositories",
         "",
-        "| Repo | What | Last push | CI on main (live) | Open PRs | Open issues | main |",
-        "|---|---|---|---|---|---|---|",
+        "| Repo | What | Last push | CI on main (live) | Open PRs | Open issues |",
+        "|---|---|---|---|---|---|",
         *rows,
         "",
-        "🤖 Dependabot · 🔒 PR: changes to main need a pull request · ⚠️ none: anyone with write access can push to main",
-        "",
         "## Submodule pins",
-        "",
-        f"How far each pin is behind the main branch of the repository it points to. ⚠️ from {STALE} commits. ⛔ not on main: the pinned commit is on no branch any more (history rewritten), so a fresh clone may fail to fetch it: move the pin.",
         "",
         "| Repo | Submodule | Points to | Pin | Behind main |",
         "|---|---|---|---|---|",
     ]
+    pins.sort(key=lambda p: ORDER.index(p[0]) if p[0] in ORDER else len(ORDER))
     for name, path, slug, sha, behind in pins:
         mark = "?" if behind is None else "⛔ not on main" if behind == OFF_MAIN else ("✅ 0" if behind == 0 else (f"⚠️ {behind}" if behind >= STALE else str(behind)))
         pin = f"[`{sha[:7]}`](https://github.com/{slug}/commit/{sha})" if sha else "?"
-        lines.append(f"| {name} | `{path}` | [{slug}](https://github.com/{slug}) | {pin} | {mark} |")
+        lines.append(f"| [{name}](https://github.com/{ORG}/{name}) | `{path}` | [{slug}](https://github.com/{slug}) | {pin} | {mark} |")
     lines += ["", "## Who includes whom", "", "```mermaid", "graph LR"]
     for name, path, slug, sha, behind in pins:
         target = slug.split("/", 1)[1] if slug.startswith(ORG + "/") else slug
@@ -167,7 +165,7 @@ def main():
     red = [str(i) for i, (_, _, _, _, b) in enumerate(pins) if b == OFF_MAIN or (isinstance(b, int) and b >= STALE)]
     if red:
         lines.append(f"  linkStyle {','.join(red)} stroke:#d73a49,stroke-width:3px,color:#d73a49")
-    lines += ["```", "", f"Red arrows: pins {STALE} or more commits behind, or not on main.", ""]
+    lines += ["```", ""]
 
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "OVERVIEW.md")
     with open(out, "w", encoding="utf-8", newline="\n") as f:
