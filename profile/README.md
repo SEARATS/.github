@@ -2,14 +2,14 @@
 
 **SEARATS** – we make the Keel mod loader, apps and tools for [Sea Power](https://store.steampowered.com/app/1286220/) players, modders and testers.
 
-[Roadmap](https://github.com/orgs/SEARATS/projects/2) · [Discord](https://discord.gg/CzuHd4f8Yf) · [Feedback board](https://hub.sewerlabs.dev) · [YouTube](https://www.youtube.com/@SewerRatte)
+[Roadmap](https://github.com/orgs/SEARATS/projects/2) · [Repo overview](https://github.com/SEARATS/.github/tree/overview-page) · [Discord](https://discord.gg/CzuHd4f8Yf) · [Feedback board](https://hub.sewerlabs.dev) · [YouTube](https://www.youtube.com/@SewerRatte)
 
 ## For players
 
 | | What it does | Get it |
 |---|---|---|
 | [**Keel**](https://github.com/SEARATS/RatsSeaPowerKeel) | Mod loader: checks every mod against the running game build before it starts | [Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459) · [Docs](https://searats.github.io/RatsSeaPowerKeel/) |
-| [**Flotilla**](https://github.com/SEARATS/SeaPowerFlotilla) | Several Sea Power installs side by side, each with its own mods, settings and saves | [Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3836624723) |
+| [**Flotilla**](https://github.com/SEARATS/sp-flotilla) | Several Sea Power installs side by side, each with its own mods, settings and saves | [Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3836624723) |
 
 ## For modders
 
@@ -25,11 +25,11 @@
 
 | | What it does | Get it |
 |---|---|---|
-| [**Test Rig**](https://github.com/SEARATS/SeaPowerTestRig) | The same Sea Power test setup on every tester PC: Windows Hyper-V VM, Linux Proton | [Repo](https://github.com/SEARATS/SeaPowerTestRig) |
+| [**Test Rig**](https://github.com/SEARATS/sp-testrig) | The same Sea Power test setup on every tester PC: Windows Hyper-V VM, Linux Proton | [Repo](https://github.com/SEARATS/sp-testrig) |
 
 ## Join in
 
 - **Found a bug?** Join our [Discord](https://discord.gg/CzuHd4f8Yf) and open a thread in **#help**: one thread per problem, we read every one
-- **Want to test?** Set up the [Test Rig](https://github.com/SEARATS/SeaPowerTestRig) and say hi on [Discord](https://discord.gg/CzuHd4f8Yf)
+- **Want to test?** Set up the [Test Rig](https://github.com/SEARATS/sp-testrig) and say hi on [Discord](https://discord.gg/CzuHd4f8Yf)
 - **Want to code?** Pull requests are welcome on every repo here
 - **License:** source on GitHub, read and fork; no re-uploads, no reuse in other projects (`LICENSE` in each repo)

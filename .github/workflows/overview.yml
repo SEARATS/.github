@@ -1,0 +1,42 @@
+# Rebuilds the overview page (branch overview-page): every public SEARATS repository, its CI, open pull requests, branch protection and submodule pins.
+name: Overview
+
+on:
+  schedule:
+    - cron: "17 5 * * *"   # daily, 05:17 UTC
+  workflow_dispatch:        # "Run workflow" button on the Actions tab
+  push:
+    branches: [main]
+    paths: [scripts/overview.py, .github/workflows/overview.yml]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: overview
+  cancel-in-progress: true
+
+jobs:
+  overview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build OVERVIEW.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/overview.py
+      - name: Publish to the overview-page branch
+        # main is protected (changes only by pull request), so the page lives on its own branch:
+        # one commit, replaced on every run. The profile links it there.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir page && cp OVERVIEW.md page/README.md && cd page
+          git init -q -b overview-page
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md && git commit -q -m "Overview of $(date -u +%Y-%m-%d)"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git" overview-page
