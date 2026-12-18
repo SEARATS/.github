@@ -72,19 +72,25 @@ def submodules(repo, branch):
     return found
 
 
+# Workflows that only post notices or build this page: not CI, so no badge.
+NOT_CI = ("discord", "overview")
+
+
 def ci_state(repo, branch):
-    runs = get(f"/repos/{ORG}/{repo}/actions/runs?branch={branch}&per_page=20") or {}
-    latest = {}
-    for run in runs.get("workflow_runs", []):  # newest first: keep each workflow's latest run
-        if run["event"] == "schedule" and run["name"] in latest:
+    """Live status badges: GitHub draws each one when the page is viewed, so they never go stale."""
+    flows = (get(f"/repos/{ORG}/{repo}/actions/workflows?per_page=100") or {}).get("workflows", [])
+    badges = []
+    for wf in flows:
+        file = wf["path"].rsplit("/", 1)[-1]
+        if wf["state"] != "active" or not wf["path"].startswith(".github/workflows/") \
+                or any(k in (file + wf["name"]).lower() for k in NOT_CI):
             continue
-        latest.setdefault(run["name"], run)
-    if not latest:
-        return "–"
-    if any(r["status"] != "completed" for r in latest.values()):
-        return "⏳ running"
-    failed = [n for n, r in latest.items() if r["conclusion"] not in ("success", "skipped", "neutral")]
-    return "❌ " + ", ".join(sorted(failed)) if failed else "✅"
+        runs = get(f"/repos/{ORG}/{repo}/actions/workflows/{wf['id']}/runs?branch={branch}&per_page=1") or {}
+        if not runs.get("total_count"):
+            continue  # never ran on main (e.g. pull requests only): its badge would say nothing
+        url = f"https://github.com/{ORG}/{repo}/actions/workflows/{file}"
+        badges.append(f"[![{wf['name']}]({url}/badge.svg?branch={branch})]({url}?query=branch%3A{branch})")
+    return " ".join(badges) if badges else "–"
 
 
 def protected(repo, branch):
@@ -134,7 +140,7 @@ def main():
         "",
         "## Repositories",
         "",
-        "| Repo | What | Last push | CI on main | Open PRs | Open issues | main |",
+        "| Repo | What | Last push | CI on main (live) | Open PRs | Open issues | main |",
         "|---|---|---|---|---|---|---|",
         *rows,
         "",
