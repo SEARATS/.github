@@ -154,9 +154,14 @@ def main():
     lines += ["", "## Who includes whom", "", "```mermaid", "graph LR"]
     for name, path, slug, sha, behind in pins:
         target = slug.split("/", 1)[1] if slug.startswith(ORG + "/") else slug
-        lines.append(f'  {name.replace(".", "_").replace("-", "_")}["{name}"] --> '
+        label = "" if behind in (None, 0) else ("|not on main|" if behind == OFF_MAIN else f"|{behind} behind|")
+        lines.append(f'  {name.replace(".", "_").replace("-", "_")}["{name}"] -->{label} '
                      f'{target.replace("/", "_").replace(".", "_").replace("-", "_")}["{target}"]')
-    lines += ["```", ""]
+    # red arrows: pins from STALE commits behind, or not on main (edges are numbered in the order they are written)
+    red = [str(i) for i, (_, _, _, _, b) in enumerate(pins) if b == OFF_MAIN or (isinstance(b, int) and b >= STALE)]
+    if red:
+        lines.append(f"  linkStyle {','.join(red)} stroke:#d73a49,stroke-width:3px,color:#d73a49")
+    lines += ["```", "", f"Red arrows: pins {STALE} or more commits behind, or not on main.", ""]
 
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "OVERVIEW.md")
     with open(out, "w", encoding="utf-8", newline="\n") as f:
