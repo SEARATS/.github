@@ -1,0 +1,25 @@
+name: Virus scan of a release
+description: Checks every file of a release on VirusTotal. Fails unless all of them are clean.
+inputs:
+  tag:
+    description: Release tag; the release may still be a draft
+    required: true
+  vt-key:
+    description: VirusTotal API key
+    required: true
+  pull-back:
+    description: "'true' turns a published release back into a draft when it is not clean"
+    default: 'false'
+  token:
+    description: Needs contents write, to see drafts and to pull a release back
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+        VT_API_KEY: ${{ inputs.vt-key }}
+        PULL_BACK: ${{ inputs.pull-back }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+      run: python3 -I "$GITHUB_ACTION_PATH/scan.py"
