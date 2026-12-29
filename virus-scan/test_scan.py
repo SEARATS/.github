@@ -1,5 +1,7 @@
 import hashlib
 import io
+import contextlib
+import urllib.error
 import zipfile
 import threading
 import unittest
@@ -93,3 +95,21 @@ class ReleaseScan(unittest.TestCase):
         self.assertEqual(sleep.call_count, 2)
         self.assertIn("a.exe", rows[0])
         self.assertIn("b.exe", rows[1])
+
+    def test_live_progress_identifies_delays_without_logging_credentials(self):
+        output = io.StringIO()
+        key = "private-test-value"
+        url = "https://example.invalid/" + key
+        error = urllib.error.HTTPError(url, 429, key, {}, None)
+        with patch.object(scan, "PAUSE", 0), patch.object(scan, "call", side_effect=[error, {}]), \
+                patch.dict(scan.os.environ, {"VT_API_KEY": key, "GITHUB_STEP_SUMMARY": ""}), \
+                patch.object(scan, "stats", scan.Counter()), contextlib.redirect_stdout(output):
+            with scan.phase("Polling"):
+                scan.vt(float("inf"), url)
+            scan.timings()
+        log = output.getvalue()
+        self.assertIn("HTTP 429", log)
+        self.assertIn("Polling took", log)
+        self.assertIn("VirusTotal requests 2", log)
+        self.assertIn("Retries 1", log)
+        self.assertNotIn(key, log)

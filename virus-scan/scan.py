@@ -3,6 +3,8 @@
 A file VirusTotal does not know is sent there (and is public there from then on). One big scanner or three small ones make a file
 flagged. No result, no key, no file or any error counts as not clean. Standard library only.
 """
+from collections import Counter
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -36,6 +38,39 @@ BIG = {"Microsoft", "Kaspersky", "BitDefender", "ESET-NOD32", "Avast", "AVG", "M
        "SentinelOne (Static ML)", "Google", "Panda", "Norton", "WithSecure"}
 
 
+# One process per action. Only count the scheduled pauses once, even with four workers.
+started = time.monotonic()
+stats = Counter()
+stats_lock = threading.Lock()
+
+
+def progress(message):
+    seconds = int(time.monotonic() - started)
+    safe = re.sub(r"[\x00-\x1f\x7f]", " ", message)
+    print(f"[{seconds // 60:02}:{seconds % 60:02}] {safe}", flush=True)
+
+
+@contextmanager
+def phase(name):
+    before = time.monotonic()
+    progress(name)
+    try:
+        yield
+    finally:
+        elapsed = time.monotonic() - before
+        stats[name] += elapsed
+        progress(f"{name} took {elapsed:.1f}s")
+
+
+def timings():
+    phases = ("Waiting for assets", "Download and hash", "First checks and uploads", "Polling")
+    rows = [f"| {name} | {stats[name]:.1f}s |" for name in phases]
+    summary("\n".join(["", "### Scan timing", "", "| Phase | Elapsed |", "|---|---|", *rows,
+                       f"| Total | {time.monotonic() - started:.1f}s |", "",
+                       f"VirusTotal requests {stats['requests']}, Uploads {stats['uploads']}, Retries {stats['retries']}",
+                       f"Request pacing took {stats['pacing']:.1f}s within these phases and may overlap network activity."]))
+
+
 def call(url, headers, method="GET", body=None, raw=False):
     request = urllib.request.Request(url, data=body, method=method, headers={"User-Agent": "release-virus-scan", **headers})
     with urllib.request.urlopen(request, timeout=120) as response:
@@ -55,17 +90,23 @@ def vt(until, url, method="GET", body=None, headers=None):
         # All workers, including uploads and retries, share one request budget.
         # Only the wait is serialized. A slow response can overlap the next call.
         with request_slot:
+            before = time.monotonic()
             time.sleep(PAUSE)
+            stats["pacing"] += time.monotonic() - before
+            stats["requests"] += 1
         try:
             return call(url, {"x-apikey": os.environ["VT_API_KEY"], **(headers or {})}, method, body)
         except urllib.error.HTTPError as error:
             if error.code != 429 and error.code < 500:
                 raise
-            busy = "the limit of the key is used up" if error.code == 429 else f"HTTP {error.code}"
+            busy = "HTTP 429 rate limit" if error.code == 429 else f"HTTP {error.code}"
         except OSError as error:
-            busy = str(error)
+            busy = type(error).__name__
         if time.monotonic() > until:
             raise RuntimeError(f"VirusTotal does not answer: {busy}")
+        with stats_lock:
+            stats["retries"] += 1
+        progress(f"VirusTotal {method} retry after {busy}, next slot in at least {PAUSE:g}s")
 
 
 def report(digest, until):
@@ -116,16 +157,20 @@ def stage(source, directory):
 def files_of(assets, directory):
     def read(asset):
         name = asset["name"]
+        progress(f"Downloading {name} ({asset['size']:,} bytes)")
+        before = time.monotonic()
         with download(asset) as source:
             digest, path = stage(source, directory)
         if path.stat().st_size != asset["size"] or asset.get("digest") not in (None, "sha256:" + digest):
             raise RuntimeError(f"Release download does not match GitHub: {name}")
+        progress(f"Downloaded and hashed {name} in {time.monotonic() - before:.1f}s")
         if asset["size"] > LARGEST and name.lower().endswith((".zip", ".vsix")):
             with zipfile.ZipFile(path) as archive:
                 programs = [i for i in archive.infolist() if not i.is_dir() and i.filename.lower().endswith(PROGRAMS)]
                 if sum(i.file_size for i in programs) > 2 * 1024**3:
                     raise RuntimeError(f"Programs in {name} exceed the 2 GiB unpacking limit")
                 if programs:
+                    progress(f"Hashing {len(programs)} programs inside {name}")
                     files = []
                     for entry in programs:
                         with archive.open(entry) as source:
@@ -163,17 +208,33 @@ def with_files(tag, end):
 
 def scan(release, until):
     """(clean?, table rows)"""
+    completed = 0
+
     def check(file, submit=False):
+        nonlocal completed
         name, digest, path = file
         result = report(digest, until)
+        if submit:
+            with stats_lock:
+                completed += 1
+                label = f"Lookup {completed}/{len(unique)}"
+        else:
+            label = "Poll"
+        status = "no report" if result is None else f"{result[1]} engines, {len(result[0])} flagged"
+        progress(f"{label} {name} - {status}")
         if submit and result is None:
             if path.stat().st_size > MAX_UPLOAD:
                 raise RuntimeError(f"No VirusTotal report for {name} and it exceeds the upload limit")
+            progress(f"Uploading {name} ({path.stat().st_size:,} bytes)")
             send(name.rsplit("/", 1)[-1], path.read_bytes(), until)
+            with stats_lock:
+                stats["uploads"] += 1
+            progress(f"Submitted {name}, awaiting analysis")
         return digest, result
 
     with tempfile.TemporaryDirectory() as directory:
-        files = files_of(release["assets"], directory)
+        with phase("Download and hash"):
+            files = files_of(release["assets"], directory)
         if not files:
             raise RuntimeError("No release programs or packages to check")
         # Query once for identical bytes but retain each filename in the report.
@@ -181,13 +242,17 @@ def scan(release, until):
         for name, digest, path in files:
             unique.setdefault(digest, (name, digest, path))
 
+        progress(f"{len(files)} files, {len(unique)} unique hashes, {len(files)-len(unique)} duplicates")
         with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-            found = dict(pool.map(lambda file: check(file, submit=True), unique.values()))
-            while time.monotonic() < until:
-                pending = [unique[digest] for digest, result in found.items() if result is None or result[1] < MIN_SCANNERS]
-                if not pending:
-                    break
-                found.update(pool.map(check, pending))
+            with phase("First checks and uploads"):
+                found = dict(pool.map(lambda file: check(file, submit=True), unique.values()))
+            with phase("Polling"):
+                while time.monotonic() < until:
+                    pending = [unique[digest] for digest, result in found.items() if result is None or result[1] < MIN_SCANNERS]
+                    if not pending:
+                        break
+                    progress(f"Waiting for {len(pending)}/{len(unique)} reports to reach {MIN_SCANNERS} engines")
+                    found.update(pool.map(check, pending))
     rows, clean = [], True
     for name, digest, _ in files:
         flagged, ran = found[digest] or ([], 0)
@@ -215,15 +280,20 @@ def main():
         if not os.environ.get("VT_API_KEY"):
             raise RuntimeError("The secret VT_API_KEY is missing")
         until = time.monotonic() + ARRIVE + WAIT
+        progress(f"{WORKERS} workers, one VirusTotal request slot every {PAUSE:g}s")
         while True:
-            release = with_files(tag, until)
+            with phase("Waiting for assets"):
+                release = with_files(tag, until)
             clean, rows = scan(release, until)
             if same_files(release, find(tag) or release):
-                break       # else a file came or changed during the scan
+                break
+            progress("Release files changed during the scan, checking the new set")
         summary("\n".join([f"### Virus scan of {tag}", "", "| File | Flagged / scanners | Result | By |", "|---|---|---|---|", *rows]))
     except Exception as error:  # whatever goes wrong, the release has not been checked
         clean = False
         print(f"::error::Virus scan failed: {error}")
+    finally:
+        timings()
     if clean:
         return 0
     if os.environ.get("PULL_BACK") == "true" and not release["draft"]:
