@@ -1,0 +1,36 @@
+name: Test release scanner
+on:
+  pull_request:
+    paths:
+      - virus-scan/**
+      - .github/workflows/test-virus-scan.yml
+permissions:
+  contents: read
+jobs:
+  scanner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Test scan policy
+        run: python3 -m unittest discover -s virus-scan
+      - name: Simulate a throttled API and run the fallback scanner
+        working-directory: virus-scan
+        env:
+          RATE_LIMIT_FALLBACK: clamav
+          SCAN_PAUSE: '0'
+          SCAN_DIRECTORY: samples
+          TAG: test
+          VT_API_KEY: offline
+        run: |
+          mkdir samples
+          echo "release scan test" > samples/sample.bin
+          python3 - <<'PY'
+          import urllib.error
+          from unittest.mock import patch
+          import scan
+
+          busy = urllib.error.HTTPError("https://example.invalid", 429, "busy", {}, None)
+          with patch.object(scan, "call", side_effect=busy):
+              raise SystemExit(scan.main())
+          PY
