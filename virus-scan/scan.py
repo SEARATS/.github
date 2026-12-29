@@ -247,12 +247,23 @@ def with_files(tag, end):
 def scan_local_copy(directory):
     # Use the signature-bearing image. Mount only the already hashed files, without network or tokens.
     print("::warning::VirusTotal rate limit persisted. Scanning all staged files with ClamAV.")
-    subprocess.run([
-        "docker", "run", "--rm", "--network=none", "--security-opt=no-new-privileges",
-        "--mount", f"type=bind,source={directory},target=/scan,readonly",
-        "--entrypoint", "clamscan", "clamav/clamav:stable", "--recursive", "--infected",
-        "--max-filesize=1024M", "--max-scansize=2048M", "--alert-exceeds-max=yes", "/scan",
-    ], check=True, timeout=600)
+    volume = "signatures-" + uuid.uuid4().hex
+    image = "clamav/clamav:stable"
+    docker = ["docker", "run", "--rm", "--security-opt=no-new-privileges"]
+    database = f"{volume}:/var/lib/clamav"
+    subprocess.run(["docker", "volume", "create", volume], check=True)
+    try:
+        # Only the updater needs network access. It never sees the release files.
+        subprocess.run([*docker, "-v", database, "--entrypoint", "freshclam", image],
+                       check=True, timeout=300)
+        subprocess.run([
+            *docker, "--network=none", "-v", database + ":ro",
+            "--mount", f"type=bind,source={directory},target=/scan,readonly",
+            "--entrypoint", "clamscan", image, "--recursive", "--infected",
+            "--max-filesize=1024M", "--max-scansize=2048M", "--alert-exceeds-max=yes", "/scan",
+        ], check=True, timeout=600)
+    finally:
+        subprocess.run(["docker", "volume", "rm", volume], check=True)
     summary("ClamAV passed. VirusTotal coverage was partial due to HTTP 429.")
 
 
