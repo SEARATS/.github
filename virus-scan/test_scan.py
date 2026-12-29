@@ -1,4 +1,5 @@
 import hashlib
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -12,7 +13,7 @@ class ReleaseScan(unittest.TestCase):
         assets = [{"name": name, "size": scan.LARGEST + 1} for name in ("portable.zip", "setup.exe")]
         assets.append({"name": "SHA256SUMS.txt", "size": len(manifest)})
         with patch.object(scan, "download", return_value=manifest) as download, \
-                patch.object(scan, "report", side_effect=[(["Microsoft"], 60), ([], 65)]) as report:
+                patch.object(scan, "report", side_effect=lambda d, _: (["Microsoft"] if d == digest else [], 60)) as report:
             clean, rows = scan.scan({"assets": assets}, float("inf"))
         self.assertFalse(clean)
         download.assert_called_once_with(assets[-1])
@@ -39,3 +40,29 @@ class ReleaseScan(unittest.TestCase):
         self.assertFalse(clean)
         self.assertEqual(len(rows), 2)
         self.assertTrue(all("no result" in row for row in rows))
+
+    def test_downloads_and_lookups_overlap_but_share_one_request_budget(self):
+        files = [{"name": name, "size": 5} for name in ("a.exe", "b.exe")]
+        downloads, requests = threading.Barrier(2, timeout=5), threading.Barrier(2, timeout=5)
+
+        def download(asset):
+            downloads.wait()
+            return asset["name"].encode()
+
+        def wait(seconds):
+            self.assertTrue(scan.request_slot.locked())
+            self.assertEqual(seconds, scan.PAUSE)
+
+        def call(*args):
+            requests.wait()
+            results = {str(i): {"category": "harmless"} for i in range(scan.MIN_SCANNERS)}
+            return {"data": {"attributes": {"last_analysis_results": results}}}
+
+        with patch.object(scan, "download", download), patch.object(scan, "call", call), \
+                patch.object(scan.time, "sleep", side_effect=wait) as sleep, \
+                patch.dict(scan.os.environ, {"VT_API_KEY": "offline"}):
+            clean, rows = scan.scan({"assets": files}, float("inf"))
+        self.assertTrue(clean)
+        self.assertEqual(sleep.call_count, 2)
+        self.assertIn("a.exe", rows[0])
+        self.assertIn("b.exe", rows[1])

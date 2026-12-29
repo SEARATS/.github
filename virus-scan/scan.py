@@ -3,11 +3,13 @@
 A file VirusTotal does not know is sent there (and is public there from then on). One big scanner or three small ones make a file
 flagged. No result, no key, no file or any error counts as not clean. Standard library only.
 """
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
 import re
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -16,6 +18,8 @@ import uuid
 GITHUB = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 VT = os.environ.get("VT_API_URL", "https://www.virustotal.com/api/v3")
 PAUSE = float(os.environ.get("SCAN_PAUSE", "16"))   # a free key allows 4 calls a minute
+WORKERS = 4
+request_slot = threading.Lock()
 ARRIVE = float(os.environ.get("SCAN_ARRIVE", "600"))  # seconds for the files to arrive: many are attached after publishing
 WAIT = float(os.environ.get("SCAN_WAIT", "2400"))   # seconds for VirusTotal; with ARRIVE well under the job's 60 minutes
 DIRECT = 32 * 1024 * 1024                           # larger files need a special upload address
@@ -43,7 +47,10 @@ def github(path, method="GET", body=None):
 def vt(until, url, method="GET", body=None, headers=None):
     """Busy is no verdict: other jobs share the key on release day, so it asks again until the time is up."""
     while True:
-        time.sleep(PAUSE)
+        # All workers, including uploads and retries, share one request budget.
+        # Only the wait is serialized. A slow response can overlap the next call.
+        with request_slot:
+            time.sleep(PAUSE)
         try:
             return call(url, {"x-apikey": os.environ["VT_API_KEY"], **(headers or {})}, method, body)
         except urllib.error.HTTPError as error:
@@ -94,26 +101,22 @@ def is_text(asset):
 
 def files_of(assets):
     """[(name, sha256, bytes or None)] of everything to check."""
-    out = []
-    manifest_loaded = False
-    for asset in assets:
-        if is_text(asset):
-            continue
-        if asset["size"] > LARGEST:
-            # The one release-wide manifest covers every oversized asset.
-            if manifest_loaded:
-                continue
-            sums = next((a for a in assets if a["name"] == "SHA256SUMS.txt"), None)
-            listed = re.findall(r"^([0-9a-fA-F]{64}) [ *](.+?)\r?$", download(sums).decode("utf-8"), re.M) if sums else []
-            programs = [(name, digest.lower(), None) for digest, name in listed if name.lower().endswith((".exe", ".dll", ".bin"))]
-            if not programs:
-                raise RuntimeError(f"{asset['name']} is too big for VirusTotal: attach a SHA256SUMS.txt that lists its .dll and .exe files")
-            out += programs
-            manifest_loaded = True
-        else:
+    def read(asset):
+        if asset["size"] <= LARGEST:
             data = download(asset)
-            out.append((asset["name"], hashlib.sha256(data).hexdigest(), data))
-    return out
+            return [(asset["name"], hashlib.sha256(data).hexdigest(), data)]
+        sums = next((a for a in assets if a["name"] == "SHA256SUMS.txt"), None)
+        listed = re.findall(r"^([0-9a-fA-F]{64}) [ *](.+?)\r?$", download(sums).decode("utf-8"), re.M) if sums else []
+        programs = [(name, digest.lower(), None) for digest, name in listed if name.lower().endswith((".exe", ".dll", ".bin"))]
+        if not programs:
+            raise RuntimeError(f"{asset['name']} is too big for VirusTotal: attach a SHA256SUMS.txt that lists its .dll and .exe files")
+        return programs
+
+    # One release-wide manifest covers every oversized asset.
+    large = next((a for a in assets if not is_text(a) and a["size"] > LARGEST), None)
+    inputs = [a for a in assets if not is_text(a) and (a["size"] <= LARGEST or a is large)]
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        return [file for group in pool.map(read, inputs) for file in group]
 
 
 def find(tag):
@@ -141,23 +144,28 @@ def with_files(tag, end):
 
 def scan(release, until):
     """(clean?, table rows)"""
-    files, found = files_of(release["assets"]), {}
+    files = files_of(release["assets"])
     # Keep each filename in the report. Query and poll once per digest, preferring
     # bytes we can submit when a program is also listed in the manifest.
     unique = {}
     for name, digest, data in files:
         if digest not in unique or (unique[digest][2] is None and data is not None):
             unique[digest] = (name, digest, data)
-    for name, digest, data in unique.values():
-        found[digest] = report(digest, until)
-        if found[digest] is None and data is not None:
+
+    def check(file, submit=False):
+        name, digest, data = file
+        result = report(digest, until)
+        if submit and result is None and data is not None:
             send(name, data, until)
-    while True:
-        open_ones = [f for f in unique.values() if found[f[1]] is None or found[f[1]][1] < MIN_SCANNERS]
-        if not open_ones or time.monotonic() > until or all(f[2] is None and found[f[1]] is None for f in open_ones):
-            break
-        for _, digest, _ in open_ones:
-            found[digest] = report(digest, until)
+        return digest, result
+
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        found = dict(pool.map(lambda file: check(file, submit=True), unique.values()))
+        while True:
+            open_ones = [f for f in unique.values() if found[f[1]] is None or found[f[1]][1] < MIN_SCANNERS]
+            if not open_ones or time.monotonic() > until or all(f[2] is None and found[f[1]] is None for f in open_ones):
+                break
+            found.update(pool.map(check, open_ones))
     rows, clean = [], True
     for name, digest, _ in files:
         flagged, ran = found[digest] or ([], 0)
