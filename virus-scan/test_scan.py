@@ -136,3 +136,34 @@ class ReleaseScan(unittest.TestCase):
                 remote.assert_not_called()
                 with self.assertRaises(ValueError):
                     scan.local_assets(tmp)
+
+    def test_only_persistent_429_can_use_local_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "artifacts"
+            folder.mkdir()
+            (folder / "example.vsix").write_bytes(b"extension")
+            output = Path(tmp) / "outputs"
+            env = dict(SCAN_DIRECTORY=str(folder), GITHUB_WORKSPACE=tmp, GITHUB_OUTPUT=str(output),
+                       VT_API_KEY="offline", TAG="test", PULL_BACK="false", GITHUB_STEP_SUMMARY="",
+                       RATE_LIMIT_FALLBACK="clamav")
+            error = urllib.error.HTTPError("https://example.invalid", 429, "busy", {}, None)
+            with patch.dict(scan.os.environ, env), patch.object(scan, "PAUSE", 0), \
+                    patch.object(scan, "call", side_effect=error) as request, \
+                    patch.object(scan, "scan_local_copy") as fallback, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(scan.main(), 0)
+                self.assertEqual(request.call_count, 5)
+                fallback.assert_called_once()
+                self.assertIn("example.vsix", output.read_text())
+                output.unlink()
+                fallback.side_effect = RuntimeError("scan failed")
+                self.assertEqual(scan.main(), 1)
+                self.assertFalse(output.exists())
+                fallback.reset_mock()
+                request.side_effect = urllib.error.HTTPError("https://example.invalid", 403, "forbidden", {}, None)
+                self.assertEqual(scan.main(), 1)
+                fallback.assert_not_called()
+                (folder / "another.zip").write_bytes(b"installer")
+                with patch.object(scan, "report", side_effect=[scan.RateLimited(), (["Microsoft"], 60)]):
+                    self.assertEqual(scan.main(), 1)
+                    fallback.assert_not_called()
+                self.assertFalse(output.exists())

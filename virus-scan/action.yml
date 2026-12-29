@@ -7,6 +7,9 @@ inputs:
   directory:
     description: Optional flat workspace directory of build artifacts to scan before release
     default: ''
+  rate-limit-fallback:
+    description: Set to clamav for local artifact scans to use ClamAV after persistent VirusTotal HTTP 429 responses.
+    default: ''
   vt-key:
     description: VirusTotal API key
     required: true
@@ -26,6 +29,7 @@ runs:
     - id: scan
       shell: bash
       env:
+        RATE_LIMIT_FALLBACK: ${{ inputs.rate-limit-fallback }}
         SCAN_DIRECTORY: ${{ inputs.directory }}
         TAG: ${{ inputs.tag }}
         VT_API_KEY: ${{ inputs.vt-key }}

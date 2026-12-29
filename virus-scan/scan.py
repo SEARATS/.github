@@ -1,4 +1,4 @@
-"""Checks every file of a GitHub release on VirusTotal. Exit 0 only when all of them are clean.
+"""Checks every file of a GitHub release on VirusTotal. Local artifact scans may opt into ClamAV on persistent HTTP 429.
 
 A file VirusTotal does not know is sent there (and is public there from then on). One big scanner or three small ones make a file
 flagged. No result, no key, no file or any error counts as not clean. Standard library only.
@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -84,12 +85,24 @@ def github(path, method="GET", body=None):
                 method, json.dumps(body).encode() if body is not None else None)
 
 
+class RateLimited(Exception):
+    pass
+
+
+# All workers share one API key. Stop queuing lookups once the limit persists.
+limited = threading.Event()
+
+
 def vt(until, url, method="GET", body=None, headers=None):
-    """Busy is no verdict: other jobs share the key on release day, so it asks again until the time is up."""
+    """Give short-lived throttling a chance to clear before using the configured fallback."""
+    fallback = os.environ.get("SCAN_DIRECTORY") and os.environ.get("RATE_LIMIT_FALLBACK") == "clamav"
+    throttles = 0
     while True:
         # All workers, including uploads and retries, share one request budget.
         # Only the wait is serialized. A slow response can overlap the next call.
         with request_slot:
+            if fallback and limited.is_set():
+                raise RateLimited
             before = time.monotonic()
             time.sleep(PAUSE)
             stats["pacing"] += time.monotonic() - before
@@ -99,8 +112,16 @@ def vt(until, url, method="GET", body=None, headers=None):
         except urllib.error.HTTPError as error:
             if error.code != 429 and error.code < 500:
                 raise
+            if fallback and error.code == 429:
+                throttles += 1
+                if throttles >= 5:
+                    limited.set()
+                    raise RateLimited from error
+            else:
+                throttles = 0
             busy = "HTTP 429 rate limit" if error.code == 429 else f"HTTP {error.code}"
         except OSError as error:
+            throttles = 0
             busy = type(error).__name__
         if time.monotonic() > until:
             raise RuntimeError(f"VirusTotal does not answer: {busy}")
@@ -223,11 +244,38 @@ def with_files(tag, end):
         time.sleep(PAUSE)
 
 
+def scan_local_copy(directory):
+    # Use the signature-bearing image. Mount only the already hashed files, without network or tokens.
+    print("::warning::VirusTotal rate limit persisted. Scanning all staged files with ClamAV.")
+    subprocess.run([
+        "docker", "run", "--rm", "--network=none", "--security-opt=no-new-privileges",
+        "--mount", f"type=bind,source={directory},target=/scan,readonly",
+        "--entrypoint", "clamscan", "clamav/clamav:stable", "--recursive", "--infected",
+        "--max-filesize=1024M", "--max-scansize=2048M", "--alert-exceeds-max=yes", "/scan",
+    ], check=True, timeout=600)
+    summary("ClamAV passed. VirusTotal coverage was partial due to HTTP 429.")
+
+
+def blocked(flagged):
+    return len(flagged) >= 3 or any(n in BIG for n in flagged)
+
+
 def scan(release, until):
     """(clean?, table rows)"""
     completed = 0
+    limited.clear()
+    skipped = set()  # Digests whose VirusTotal lookup or submission was rate limited.
 
     def check(file, submit=False):
+        try:
+            return lookup(file, submit)
+        except RateLimited:
+            digest = file[1]
+            with stats_lock:
+                skipped.add(digest)
+            return digest, None
+
+    def lookup(file, submit):
         nonlocal completed
         name, digest, path = file
         result = report(digest, until)
@@ -265,15 +313,25 @@ def scan(release, until):
                 found = dict(pool.map(lambda file: check(file, submit=True), unique.values()))
             with phase("Polling"):
                 while time.monotonic() < until:
-                    pending = [unique[digest] for digest, result in found.items() if result is None or result[1] < MIN_SCANNERS]
+                    pending = [
+                        unique[digest] for digest, result in found.items()
+                        if digest not in skipped and (result is None or (result[1] < MIN_SCANNERS and not blocked(result[0])))
+                    ]
                     if not pending:
                         break
                     progress(f"Waiting for {len(pending)}/{len(unique)} reports to reach {MIN_SCANNERS} engines")
                     found.update(pool.map(check, pending))
+        if skipped and not any(r and blocked(r[0]) for r in found.values()):
+            scan_local_copy(directory)
+        elif skipped:
+            skipped.clear()
     rows, clean = [], True
     for name, digest, _ in files:
         flagged, ran = found[digest] or ([], 0)
-        bad = len(flagged) >= 3 or any(n in BIG for n in flagged)
+        if digest in skipped:
+            rows.append(f"| `{name}` | HTTP 429 | ClamAV passed | |")
+            continue
+        bad = blocked(flagged)
         clean &= ran >= MIN_SCANNERS and not bad
         verdict = "**flagged**" if bad else "clean" if ran >= MIN_SCANNERS else "**no result**"
         rows.append(f"| `{name}` | [{len(flagged)} / {ran}](https://www.virustotal.com/gui/file/{digest}) | {verdict} | {', '.join(flagged)} |")
