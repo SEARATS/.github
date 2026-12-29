@@ -95,16 +95,21 @@ def is_text(asset):
 def files_of(assets):
     """[(name, sha256, bytes or None)] of everything to check."""
     out = []
+    manifest_loaded = False
     for asset in assets:
         if is_text(asset):
             continue
         if asset["size"] > LARGEST:
+            # The one release-wide manifest covers every oversized asset.
+            if manifest_loaded:
+                continue
             sums = next((a for a in assets if a["name"] == "SHA256SUMS.txt"), None)
             listed = re.findall(r"^([0-9a-fA-F]{64}) [ *](.+?)\r?$", download(sums).decode("utf-8"), re.M) if sums else []
             programs = [(name, digest.lower(), None) for digest, name in listed if name.lower().endswith((".exe", ".dll", ".bin"))]
             if not programs:
                 raise RuntimeError(f"{asset['name']} is too big for VirusTotal: attach a SHA256SUMS.txt that lists its .dll and .exe files")
             out += programs
+            manifest_loaded = True
         else:
             data = download(asset)
             out.append((asset["name"], hashlib.sha256(data).hexdigest(), data))
@@ -137,12 +142,18 @@ def with_files(tag, end):
 def scan(release, until):
     """(clean?, table rows)"""
     files, found = files_of(release["assets"]), {}
+    # Keep each filename in the report. Query and poll once per digest, preferring
+    # bytes we can submit when a program is also listed in the manifest.
+    unique = {}
     for name, digest, data in files:
+        if digest not in unique or (unique[digest][2] is None and data is not None):
+            unique[digest] = (name, digest, data)
+    for name, digest, data in unique.values():
         found[digest] = report(digest, until)
         if found[digest] is None and data is not None:
             send(name, data, until)
     while True:
-        open_ones = [f for f in files if found[f[1]] is None or found[f[1]][1] < MIN_SCANNERS]
+        open_ones = [f for f in unique.values() if found[f[1]] is None or found[f[1]][1] < MIN_SCANNERS]
         if not open_ones or time.monotonic() > until or all(f[2] is None and found[f[1]] is None for f in open_ones):
             break
         for _, digest, _ in open_ones:
