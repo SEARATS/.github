@@ -9,11 +9,14 @@ import json
 import os
 import re
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
+import zipfile
+from pathlib import Path
 
 GITHUB = os.environ.get("GITHUB_API_URL", "https://api.github.com")
 VT = os.environ.get("VT_API_URL", "https://www.virustotal.com/api/v3")
@@ -23,7 +26,9 @@ request_slot = threading.Lock()
 ARRIVE = float(os.environ.get("SCAN_ARRIVE", "600"))  # seconds for the files to arrive: many are attached after publishing
 WAIT = float(os.environ.get("SCAN_WAIT", "2400"))   # seconds for VirusTotal; with ARRIVE well under the job's 60 minutes
 DIRECT = 32 * 1024 * 1024                           # larger files need a special upload address
-LARGEST = 200 * 1024 * 1024                         # above this the programs in SHA256SUMS.txt count
+LARGEST = 200 * 1024 * 1024                         # inspect programs inside large ZIPs
+MAX_UPLOAD = 650_000_000                           # https://docs.virustotal.com/reference/files-upload-url
+PROGRAMS = (".exe", ".dll", ".bin")
 MIN_SCANNERS = 30                                   # fewer: the check is not finished
 TEXT = (".txt", ".md", ".json")
 BIG = {"Microsoft", "Kaspersky", "BitDefender", "ESET-NOD32", "Avast", "AVG", "McAfee", "McAfee Scanner", "Symantec", "Sophos",
@@ -82,8 +87,7 @@ def download(asset):
             return urllib.request.Request(newurl, headers={"User-Agent": "release-virus-scan"})
     request = urllib.request.Request(asset["url"], headers={"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
                                                             "Accept": "application/octet-stream", "User-Agent": "release-virus-scan"})
-    with urllib.request.build_opener(NoToken).open(request, timeout=120) as response:
-        return response.read()
+    return urllib.request.build_opener(NoToken).open(request, timeout=120)
 
 
 def send(name, data, until):
@@ -99,24 +103,39 @@ def is_text(asset):
     return asset["name"].lower().endswith(TEXT)
 
 
-def files_of(assets):
-    """[(name, sha256, bytes or None)] of everything to check."""
-    def read(asset):
-        if asset["size"] <= LARGEST:
-            data = download(asset)
-            return [(asset["name"], hashlib.sha256(data).hexdigest(), data)]
-        sums = next((a for a in assets if a["name"] == "SHA256SUMS.txt"), None)
-        listed = re.findall(r"^([0-9a-fA-F]{64}) [ *](.+?)\r?$", download(sums).decode("utf-8"), re.M) if sums else []
-        programs = [(name, digest.lower(), None) for digest, name in listed if name.lower().endswith((".exe", ".dll", ".bin"))]
-        if not programs:
-            raise RuntimeError(f"{asset['name']} is too big for VirusTotal: attach a SHA256SUMS.txt that lists its .dll and .exe files")
-        return programs
+def stage(source, directory):
+    """Hash while streaming to a private path. Never extract using archive member names."""
+    digest = hashlib.sha256()
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False) as out:
+        while chunk := source.read(1024 * 1024):
+            digest.update(chunk)
+            out.write(chunk)
+    return digest.hexdigest(), Path(out.name)
 
-    # One release-wide manifest covers every oversized asset.
-    large = next((a for a in assets if not is_text(a) and a["size"] > LARGEST), None)
-    inputs = [a for a in assets if not is_text(a) and (a["size"] <= LARGEST or a is large)]
+
+def files_of(assets, directory):
+    def read(asset):
+        name = asset["name"]
+        with download(asset) as source:
+            digest, path = stage(source, directory)
+        if path.stat().st_size != asset["size"] or asset.get("digest") not in (None, "sha256:" + digest):
+            raise RuntimeError(f"Release download does not match GitHub: {name}")
+        if asset["size"] > LARGEST and name.lower().endswith((".zip", ".vsix")):
+            with zipfile.ZipFile(path) as archive:
+                programs = [i for i in archive.infolist() if not i.is_dir() and i.filename.lower().endswith(PROGRAMS)]
+                if sum(i.file_size for i in programs) > 2 * 1024**3:
+                    raise RuntimeError(f"Programs in {name} exceed the 2 GiB unpacking limit")
+                if programs:
+                    files = []
+                    for entry in programs:
+                        with archive.open(entry) as source:
+                            files.append((f"{name}/{entry.filename}", *stage(source, directory)))
+                    return files
+        # Standalone installers and archives without Windows programs get a whole-file check.
+        return [(name, digest, path)]
+
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        return [file for group in pool.map(read, inputs) for file in group]
+        return [file for group in pool.map(read, (a for a in assets if not is_text(a))) for file in group]
 
 
 def find(tag):
@@ -144,28 +163,31 @@ def with_files(tag, end):
 
 def scan(release, until):
     """(clean?, table rows)"""
-    files = files_of(release["assets"])
-    # Keep each filename in the report. Query and poll once per digest, preferring
-    # bytes we can submit when a program is also listed in the manifest.
-    unique = {}
-    for name, digest, data in files:
-        if digest not in unique or (unique[digest][2] is None and data is not None):
-            unique[digest] = (name, digest, data)
-
     def check(file, submit=False):
-        name, digest, data = file
+        name, digest, path = file
         result = report(digest, until)
-        if submit and result is None and data is not None:
-            send(name, data, until)
+        if submit and result is None:
+            if path.stat().st_size > MAX_UPLOAD:
+                raise RuntimeError(f"No VirusTotal report for {name} and it exceeds the upload limit")
+            send(name.rsplit("/", 1)[-1], path.read_bytes(), until)
         return digest, result
 
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        found = dict(pool.map(lambda file: check(file, submit=True), unique.values()))
-        while True:
-            open_ones = [f for f in unique.values() if found[f[1]] is None or found[f[1]][1] < MIN_SCANNERS]
-            if not open_ones or time.monotonic() > until or all(f[2] is None and found[f[1]] is None for f in open_ones):
-                break
-            found.update(pool.map(check, open_ones))
+    with tempfile.TemporaryDirectory() as directory:
+        files = files_of(release["assets"], directory)
+        if not files:
+            raise RuntimeError("No release programs or packages to check")
+        # Query once for identical bytes but retain each filename in the report.
+        unique = {}
+        for name, digest, path in files:
+            unique.setdefault(digest, (name, digest, path))
+
+        with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+            found = dict(pool.map(lambda file: check(file, submit=True), unique.values()))
+            while time.monotonic() < until:
+                pending = [unique[digest] for digest, result in found.items() if result is None or result[1] < MIN_SCANNERS]
+                if not pending:
+                    break
+                found.update(pool.map(check, pending))
     rows, clean = [], True
     for name, digest, _ in files:
         flagged, ran = found[digest] or ([], 0)

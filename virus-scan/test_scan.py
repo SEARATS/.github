@@ -1,4 +1,6 @@
 import hashlib
+import io
+import zipfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -7,39 +9,64 @@ import scan
 
 
 class ReleaseScan(unittest.TestCase):
-    def test_shared_manifest_and_aliases(self):
-        digest = hashlib.sha256(b"app").hexdigest()
-        manifest = f"{digest}  a.exe\n{digest}  b.dll\n{'f' * 64}  other.bin\n".encode()
-        assets = [{"name": name, "size": scan.LARGEST + 1} for name in ("portable.zip", "setup.exe")]
-        assets.append({"name": "SHA256SUMS.txt", "size": len(manifest)})
-        with patch.object(scan, "download", return_value=manifest) as download, \
-                patch.object(scan, "report", side_effect=lambda d, _: (["Microsoft"] if d == digest else [], 60)) as report:
-            clean, rows = scan.scan({"assets": assets}, float("inf"))
+    def test_large_downloads_without_manifest(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("dir/app.EXE", b"program")
+            archive.writestr("copy.dll", b"program")
+            archive.writestr("other.bin", b"other")
+            archive.writestr("readme.txt", b"notes")
+        assets = {"portable.zip": buffer.getvalue(), "setup.exe": b"installer"}
+        release = {"assets": [{"name": k, "size": len(v)} for k, v in assets.items()]}
+        digest = hashlib.sha256(b"program").hexdigest()
+
+        missing = {hashlib.sha256(b"other").hexdigest()}
+
+        def lookup(d, _):
+            if d in missing:
+                missing.remove(d)
+                return None
+            return (["Microsoft"] if d == digest else [], 60)
+
+        with patch.object(scan, "LARGEST", 2), patch.object(scan, "send") as send, \
+                patch.object(scan, "report", side_effect=lookup) as report, \
+                patch.object(scan, "download", lambda a: io.BytesIO(assets[a["name"]])):
+            clean, rows = scan.scan(release, float("inf"))
         self.assertFalse(clean)
-        download.assert_called_once_with(assets[-1])
-        self.assertEqual(report.call_count, 2)
-        self.assertEqual(len(rows), 3)
+        send.assert_called_once_with("other.bin", b"other", float("inf"))
+        self.assertEqual(report.call_count, 4)
+        self.assertEqual(len(rows), 4)
         self.assertIn("Microsoft", rows[0])
         self.assertIn("Microsoft", rows[1])
         self.assertIn("clean", rows[2])
+        self.assertIn(hashlib.sha256(b"installer").hexdigest(), rows[3])
 
-    def test_alias_with_bytes_is_submitted_once_and_polled_until_ready(self):
-        files = [("alias.exe", "a", None), ("app.exe", "a", b"app"), ("copy.exe", "a", b"app")]
-        with patch.object(scan, "files_of", return_value=files), patch.object(scan, "send") as send, \
+    def test_new_file_submitted_once_and_polled_until_ready(self):
+        files = [{"name": name, "size": 3} for name in ("app.exe", "copy.exe")]
+        with patch.object(scan, "download", lambda a: io.BytesIO(b"app")), patch.object(scan, "send") as send, \
                 patch.object(scan, "report", side_effect=[None, ([], 1), ([], 60)]) as report:
-            clean, rows = scan.scan({"assets": []}, float("inf"))
+            clean, rows = scan.scan({"assets": files}, float("inf"))
         self.assertTrue(clean)
-        self.assertEqual(len(rows), 3)
+        self.assertEqual(len(rows), 2)
         self.assertEqual(report.call_count, 3)
         send.assert_called_once_with("app.exe", b"app", float("inf"))
 
-    def test_unknown_manifest_program_still_blocks_release(self):
-        files = [("a.exe", "a", None), ("b.exe", "a", None)]
-        with patch.object(scan, "files_of", return_value=files), patch.object(scan, "report", return_value=None):
-            clean, rows = scan.scan({"assets": []}, float("inf"))
-        self.assertFalse(clean)
-        self.assertEqual(len(rows), 2)
-        self.assertTrue(all("no result" in row for row in rows))
+    def test_incomplete_or_corrupt_package_blocks_release(self):
+        asset = {"name": "big.zip", "size": 3}
+        with patch.object(scan, "download", lambda a: io.BytesIO(b"bad")), patch.object(scan, "LARGEST", 2), \
+                patch.object(scan, "send") as send, patch.object(scan, "report", return_value=None):
+            with self.assertRaises(zipfile.BadZipFile):
+                scan.scan({"assets": [asset]}, 0)
+            asset["name"] = "big.exe"
+            with patch.object(scan, "MAX_UPLOAD", 2), self.assertRaisesRegex(RuntimeError, "upload limit"):
+                scan.scan({"assets": [asset]}, 0)
+            send.assert_not_called()
+            clean, rows = scan.scan({"assets": [asset]}, 0)
+            self.assertFalse(clean)
+            self.assertIn("no result", rows[0])
+            asset["digest"] = "sha256:incorrect"
+            with self.assertRaisesRegex(RuntimeError, "does not match"):
+                scan.scan({"assets": [asset]}, 0)
 
     def test_downloads_and_lookups_overlap_but_share_one_request_budget(self):
         files = [{"name": name, "size": 5} for name in ("a.exe", "b.exe")]
@@ -47,7 +74,7 @@ class ReleaseScan(unittest.TestCase):
 
         def download(asset):
             downloads.wait()
-            return asset["name"].encode()
+            return io.BytesIO(asset["name"].encode())
 
         def wait(seconds):
             self.assertTrue(scan.request_slot.locked())
