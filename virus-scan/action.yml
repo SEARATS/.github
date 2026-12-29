@@ -4,6 +4,9 @@ inputs:
   tag:
     description: Release tag; the release may still be a draft
     required: true
+  directory:
+    description: Optional flat workspace directory of build artifacts to scan before release
+    default: ''
   vt-key:
     description: VirusTotal API key
     required: true
@@ -13,11 +16,17 @@ inputs:
   token:
     description: Needs contents write, to see drafts and to pull a release back
     default: ${{ github.token }}
+outputs:
+  digests:
+    description: JSON filename to SHA-256 map for a successful local artifact scan
+    value: ${{ steps.scan.outputs.digests }}
 runs:
   using: composite
   steps:
-    - shell: bash
+    - id: scan
+      shell: bash
       env:
+        SCAN_DIRECTORY: ${{ inputs.directory }}
         TAG: ${{ inputs.tag }}
         VT_API_KEY: ${{ inputs.vt-key }}
         PULL_BACK: ${{ inputs.pull-back }}

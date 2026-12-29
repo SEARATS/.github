@@ -154,16 +154,33 @@ def stage(source, directory):
     return digest.hexdigest(), Path(out.name)
 
 
+def local_assets(directory):
+    root = Path(directory).resolve(strict=True)
+    workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve(strict=True)
+    if workspace not in root.parents:
+        raise ValueError("Choose a dedicated artifacts directory inside the workspace")
+    assets = []
+    for path in sorted(root.iterdir()):
+        if path.is_symlink() or not path.is_file() or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]*", path.name):
+            raise ValueError("Expected regular files with simple release names in a flat directory")
+        assets.append({"name": path.name, "size": path.stat().st_size, "path": path})
+    return assets
+
+
 def files_of(assets, directory):
     def read(asset):
         name = asset["name"]
-        progress(f"Downloading {name} ({asset['size']:,} bytes)")
+        local = isinstance(asset.get("path"), Path)
+        verb = "Reading" if local else "Downloading"
+        progress(f"{verb} {name} ({asset['size']:,} bytes)")
         before = time.monotonic()
-        with download(asset) as source:
+        with (asset["path"].open("rb") if local else download(asset)) as source:
             digest, path = stage(source, directory)
         if path.stat().st_size != asset["size"] or asset.get("digest") not in (None, "sha256:" + digest):
-            raise RuntimeError(f"Release download does not match GitHub: {name}")
-        progress(f"Downloaded and hashed {name} in {time.monotonic() - before:.1f}s")
+            raise RuntimeError(f"Size or digest does not match {name}")
+        if local:
+            asset["digest"] = "sha256:" + digest
+        progress(f"Read and hashed {name} in {time.monotonic() - before:.1f}s")
         if asset["size"] > LARGEST and name.lower().endswith((".zip", ".vsix")):
             with zipfile.ZipFile(path) as archive:
                 programs = [i for i in archive.infolist() if not i.is_dir() and i.filename.lower().endswith(PROGRAMS)]
@@ -272,8 +289,12 @@ def summary(text):
 
 def main():
     tag = os.environ["TAG"]
-    release = find(tag)
-    if not release:
+    directory = os.environ.get("SCAN_DIRECTORY")
+    if directory and os.environ.get("PULL_BACK") == "true":
+        print("::error::Pull-back requires a GitHub release scan")
+        return 1
+    release = None if directory else find(tag)
+    if not directory and not release:
         print(f"::error::No release {tag}")
         return 1
     try:
@@ -281,13 +302,21 @@ def main():
             raise RuntimeError("The secret VT_API_KEY is missing")
         until = time.monotonic() + ARRIVE + WAIT
         progress(f"{WORKERS} workers, one VirusTotal request slot every {PAUSE:g}s")
-        while True:
-            with phase("Waiting for assets"):
-                release = with_files(tag, until)
-            clean, rows = scan(release, until)
-            if same_files(release, find(tag) or release):
-                break
-            progress("Release files changed during the scan, checking the new set")
+        if directory:
+            assets = local_assets(directory)
+            clean, rows = scan({"assets": assets}, until)
+            if clean:
+                digests = {a["name"]: a["digest"] for a in assets if not is_text(a)}
+                with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+                    print("digests=" + json.dumps(digests, separators=(",", ":")), file=out)
+        else:
+            while True:
+                with phase("Waiting for assets"):
+                    release = with_files(tag, until)
+                clean, rows = scan(release, until)
+                if same_files(release, find(tag) or release):
+                    break
+                progress("Release files changed during the scan, checking the new set")
         summary("\n".join([f"### Virus scan of {tag}", "", "| File | Flagged / scanners | Result | By |", "|---|---|---|---|", *rows]))
     except Exception as error:  # whatever goes wrong, the release has not been checked
         clean = False

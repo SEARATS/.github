@@ -3,7 +3,10 @@ import io
 import contextlib
 import urllib.error
 import zipfile
+import json
+import tempfile
 import threading
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -113,3 +116,23 @@ class ReleaseScan(unittest.TestCase):
         self.assertIn("VirusTotal requests 2", log)
         self.assertIn("Retries 1", log)
         self.assertNotIn(key, log)
+
+    def test_build_artifacts_emit_only_clean_digests_without_a_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "artifacts"
+            folder.mkdir()
+            (folder / "example.vsix").write_bytes(b"extension")
+            output = Path(tmp) / "outputs"
+            env = dict(SCAN_DIRECTORY=str(folder), GITHUB_WORKSPACE=tmp, GITHUB_OUTPUT=str(output),
+                       VT_API_KEY="offline", TAG="test", PULL_BACK="false", GITHUB_STEP_SUMMARY="")
+            with patch.dict(scan.os.environ, env), patch.object(scan, "find") as remote, \
+                    patch.object(scan, "report", side_effect=[(["Microsoft"], 60), ([], 60)]), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(scan.main(), 1)
+                self.assertFalse(output.exists())
+                self.assertEqual(scan.main(), 0)
+                approved = json.loads(output.read_text().removeprefix("digests="))
+                self.assertEqual(approved, {"example.vsix": "sha256:" + hashlib.sha256(b"extension").hexdigest()})
+                remote.assert_not_called()
+                with self.assertRaises(ValueError):
+                    scan.local_assets(tmp)
