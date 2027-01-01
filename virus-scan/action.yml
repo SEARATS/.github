@@ -13,13 +13,28 @@ inputs:
   token:
     description: Needs contents write, to see drafts and to pull a release back
     default: ${{ github.token }}
+  directory:
+    description: Optional flat folder to check instead of release assets
+    default: ''
+  rate-limit-fallback:
+    description: Set to clamav on a Linux Docker host to handle sustained HTTP 429s
+    default: fail
+outputs:
+  digests:
+    description: Approved SHA-256 digests
+    value: ${{ steps.check.outputs.digests }}
+  scanner:
+    description: Scanner that completed verification
+    value: ${{ steps.check.outputs.scanner }}
 runs:
   using: composite
   steps:
-    - shell: bash
-      env:
-        TAG: ${{ inputs.tag }}
-        VT_API_KEY: ${{ inputs.vt-key }}
-        PULL_BACK: ${{ inputs.pull-back }}
-        GITHUB_TOKEN: ${{ inputs.token }}
-      run: python3 -I "$GITHUB_ACTION_PATH/scan.py"
+    - id: check
+      uses: SEARATS/sp-actions/virus-scan@419c6abd084efcdcc35c80bcad4cc03635122479 # v1.1.0
+      with:
+        tag: ${{ inputs.tag }}
+        vt-key: ${{ inputs.vt-key }}
+        token: ${{ inputs.token }}
+        pull-back: ${{ inputs.pull-back }}
+        directory: ${{ inputs.directory }}
+        rate-limit-fallback: ${{ inputs.rate-limit-fallback }}
