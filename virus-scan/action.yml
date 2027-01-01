@@ -30,7 +30,7 @@ runs:
   using: composite
   steps:
     - id: check
-      uses: SEARATS/sp-actions/virus-scan@3857888a42f95b89399b92ac638ebf5350eeda6e # v1.0.0
+      uses: SEARATS/sp-actions/virus-scan@419c6abd084efcdcc35c80bcad4cc03635122479 # v1.1.0
       with:
         tag: ${{ inputs.tag }}
         vt-key: ${{ inputs.vt-key }}
